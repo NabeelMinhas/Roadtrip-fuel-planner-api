@@ -1,0 +1,133 @@
+from decimal import Decimal
+from time import sleep
+
+from django.core.management.base import BaseCommand
+from django.db.models import Q
+from django.utils import timezone
+
+from api.models import FuelStation
+from api.services.route_planner import NominatimGeocodingClient
+
+US_STATE_CODES = {
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+    "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+    "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+    "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+    "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+    "DC",
+}
+
+
+class Command(BaseCommand):
+    help = "Geocode imported fuel stations and persist their coordinates."
+    geocoding_client_class = NominatimGeocodingClient
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--limit",
+            type=int,
+            default=None,
+            help="Maximum number of unique station addresses to geocode.",
+        )
+        parser.add_argument(
+            "--delay-seconds",
+            type=float,
+            default=1.0,
+            help="Delay between geocoding requests to avoid hammering the provider.",
+        )
+        parser.add_argument(
+            "--force",
+            action="store_true",
+            help="Re-geocode stations even if coordinates are already present.",
+        )
+        parser.add_argument(
+            "--include-non-us",
+            action="store_true",
+            help="Include non-US station rows from the CSV dataset.",
+        )
+
+    def handle(self, *args, **options):
+        geocoder = self.geocoding_client_class()
+        delay_seconds = options["delay_seconds"]
+        limit = options["limit"]
+        force = options["force"]
+        include_non_us = options["include_non_us"]
+
+        queryset = FuelStation.objects.all().order_by("state", "city", "truckstop_name")
+        if not include_non_us:
+            queryset = queryset.filter(state__in=US_STATE_CODES)
+        if not force:
+            queryset = queryset.filter(
+                Q(latitude__isnull=True) | Q(longitude__isnull=True)
+            )
+
+        stations = list(queryset)
+        geocode_targets = self._collect_geocode_targets(stations)
+        if limit is not None:
+            geocode_targets = geocode_targets[:limit]
+
+        updated_station_count = 0
+        queried_address_count = 0
+        skipped_query_count = 0
+        now = timezone.now()
+
+        for index, target in enumerate(geocode_targets):
+            try:
+                result = self._geocode_target(geocoder, target["queries"])
+            except Exception as exc:
+                skipped_query_count += 1
+                self.stderr.write(
+                    f"Skipping geocode for '{target['queries'][0]}': {exc}"
+                )
+                continue
+
+            latitude = Decimal(str(result["latitude"])).quantize(Decimal("0.000001"))
+            longitude = Decimal(str(result["longitude"])).quantize(Decimal("0.000001"))
+
+            updated_station_count += FuelStation.objects.filter(
+                id__in=target["station_ids"]
+            ).update(
+                latitude=latitude,
+                longitude=longitude,
+                geocoded_at=now,
+            )
+            queried_address_count += 1
+
+            if delay_seconds > 0 and index < len(geocode_targets) - 1:
+                sleep(delay_seconds)
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Geocoded {queried_address_count} address queries and updated "
+                f"{updated_station_count} station records. "
+                f"Skipped: {skipped_query_count}."
+            )
+        )
+
+    @staticmethod
+    def _collect_geocode_targets(stations):
+        seen_queries = {}
+        for station in stations:
+            key = (station.address, station.city, station.state)
+            target = seen_queries.setdefault(
+                key,
+                {
+                    "station_ids": [],
+                    "queries": [
+                        f"{station.address}, {station.city}, {station.state}, USA",
+                        f"{station.truckstop_name}, {station.city}, {station.state}, USA",
+                    ],
+                },
+            )
+            target["station_ids"].append(station.id)
+        return list(seen_queries.values())
+
+    @staticmethod
+    def _geocode_target(geocoder, queries):
+        last_error = None
+        for query in queries:
+            try:
+                return geocoder.geocode(query)
+            except Exception as exc:
+                last_error = exc
+        raise last_error

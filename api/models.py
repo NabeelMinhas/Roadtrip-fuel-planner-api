@@ -9,6 +9,19 @@ class FuelStation(models.Model):
     state = models.CharField(max_length=2)
     rack_id = models.PositiveIntegerField()
     retail_price = models.DecimalField(max_digits=6, decimal_places=3)
+    latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+    )
+    longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+    )
+    geocoded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["state", "city", "truckstop_name"]

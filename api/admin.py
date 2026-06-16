@@ -10,6 +10,8 @@ class FuelStationAdmin(admin.ModelAdmin):
         "city",
         "state",
         "retail_price",
+        "latitude",
+        "longitude",
         "opis_truckstop_id",
         "rack_id",
     )

@@ -169,6 +169,119 @@ class FuelPriceImportCommandTests(TestCase):
         return path
 
 
+class FuelStationGeocodingCommandTests(TestCase):
+    def setUp(self):
+        self.station_one = FuelStation.objects.create(
+            opis_truckstop_id=7,
+            truckstop_name="WOODSHED OF BIG CABIN",
+            address="I-44, EXIT 283 & US-69",
+            city="Big Cabin",
+            state="OK",
+            rack_id=307,
+            retail_price="3.007",
+        )
+        self.station_two = FuelStation.objects.create(
+            opis_truckstop_id=8,
+            truckstop_name="WOODSHED OF BIG CABIN ALT",
+            address="I-44, EXIT 283 & US-69",
+            city="Big Cabin",
+            state="OK",
+            rack_id=308,
+            retail_price="3.100",
+        )
+
+    @patch("api.management.commands.geocode_fuel_stations.Command.geocoding_client_class")
+    def test_geocode_command_updates_all_matching_stations_for_one_address(
+        self,
+        geocoding_client_class,
+    ):
+        geocoding_client = Mock()
+        geocoding_client.geocode.return_value = {
+            "latitude": 36.53647,
+            "longitude": -95.22131,
+        }
+        geocoding_client_class.return_value = geocoding_client
+
+        call_command("geocode_fuel_stations", delay_seconds=0)
+
+        self.station_one.refresh_from_db()
+        self.station_two.refresh_from_db()
+
+        self.assertEqual(str(self.station_one.latitude), "36.536470")
+        self.assertEqual(str(self.station_one.longitude), "-95.221310")
+        self.assertEqual(str(self.station_two.latitude), "36.536470")
+        self.assertEqual(str(self.station_two.longitude), "-95.221310")
+        self.assertIsNotNone(self.station_one.geocoded_at)
+        geocoding_client.geocode.assert_called_once_with(
+            "I-44, EXIT 283 & US-69, Big Cabin, OK, USA"
+        )
+
+    @patch("api.management.commands.geocode_fuel_stations.Command.geocoding_client_class")
+    def test_geocode_command_skips_existing_coordinates_without_force(
+        self,
+        geocoding_client_class,
+    ):
+        self.station_one.latitude = "36.536470"
+        self.station_one.longitude = "-95.221310"
+        self.station_one.save(update_fields=["latitude", "longitude"])
+        self.station_two.latitude = "36.536470"
+        self.station_two.longitude = "-95.221310"
+        self.station_two.save(update_fields=["latitude", "longitude"])
+
+        geocoding_client = Mock()
+        geocoding_client_class.return_value = geocoding_client
+
+        call_command("geocode_fuel_stations", delay_seconds=0)
+
+        geocoding_client.geocode.assert_not_called()
+
+    @patch("api.management.commands.geocode_fuel_stations.Command.geocoding_client_class")
+    def test_geocode_command_ignores_non_us_rows_by_default(
+        self,
+        geocoding_client_class,
+    ):
+        FuelStation.objects.create(
+            opis_truckstop_id=9,
+            truckstop_name="FLYING J FUEL STOP #813",
+            address="HWY 2",
+            city="Airdrie",
+            state="AB",
+            rack_id=309,
+            retail_price="3.200",
+        )
+        geocoding_client = Mock()
+        geocoding_client.geocode.return_value = {
+            "latitude": 36.53647,
+            "longitude": -95.22131,
+        }
+        geocoding_client_class.return_value = geocoding_client
+
+        call_command("geocode_fuel_stations", delay_seconds=0)
+
+        geocoding_client.geocode.assert_called_once()
+        self.assertFalse(
+            FuelStation.objects.get(opis_truckstop_id=9).geocoded_at
+        )
+
+    @patch("api.management.commands.geocode_fuel_stations.Command.geocoding_client_class")
+    def test_geocode_command_uses_fallback_query_when_address_lookup_fails(
+        self,
+        geocoding_client_class,
+    ):
+        geocoding_client = Mock()
+        geocoding_client.geocode.side_effect = [
+            InvalidLocationError("address failed"),
+            {"latitude": 36.53647, "longitude": -95.22131},
+        ]
+        geocoding_client_class.return_value = geocoding_client
+
+        call_command("geocode_fuel_stations", delay_seconds=0)
+
+        self.station_one.refresh_from_db()
+        self.assertEqual(str(self.station_one.latitude), "36.536470")
+        self.assertEqual(geocoding_client.geocode.call_count, 2)
+
+
 class RoutingServiceTests(SimpleTestCase):
     def test_geocoding_client_returns_us_location(self):
         response = Mock()
