@@ -401,6 +401,32 @@ class FuelStationGeocodingCommandTests(TestCase):
         self.assertIn("Geocoded: 1", status_output)
         self.assertIn("Failed: 1", status_output)
 
+    @patch("api.management.commands.run_geocode_batches.sleep")
+    @patch("api.management.commands.run_geocode_batches.call_command")
+    def test_run_geocode_batches_runs_batch_and_status_commands(
+        self,
+        mocked_call_command,
+        mocked_sleep,
+    ):
+        call_command(
+            "run_geocode_batches",
+            batch_size=25,
+            rounds=2,
+            delay_seconds=0.1,
+            pause_seconds=0.5,
+            retry_failed=True,
+        )
+
+        self.assertEqual(mocked_call_command.call_count, 4)
+        mocked_call_command.assert_any_call(
+            "geocode_fuel_stations",
+            limit=25,
+            delay_seconds=0.1,
+            retry_failed=True,
+        )
+        mocked_call_command.assert_any_call("geocode_fuel_stations_status")
+        mocked_sleep.assert_called_once_with(0.5)
+
 
 class RoutingServiceTests(SimpleTestCase):
     def setUp(self):

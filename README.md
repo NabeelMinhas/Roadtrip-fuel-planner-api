@@ -72,12 +72,15 @@ Useful command variants:
 .venv/bin/python manage.py geocode_fuel_stations --limit 100 --delay-seconds 0
 .venv/bin/python manage.py geocode_fuel_stations --force
 .venv/bin/python manage.py geocode_fuel_stations --include-non-us
+.venv/bin/python manage.py run_geocode_batches --batch-size 100 --rounds 5 --delay-seconds 0.2
+.venv/bin/python manage.py geocode_fuel_stations_status
 ```
 
 Notes:
 - Default delay is `1.0` second between geocoding requests.
 - The command falls back from raw address lookup to truck-stop-name lookup.
 - Failed geocodes are skipped and reported instead of aborting the whole run.
+- `run_geocode_batches` is the easiest way to process the dataset in resumable chunks.
 
 ## Run The API
 
@@ -235,6 +238,10 @@ Keep the video under 5 minutes:
 3. Run a Postman request to `POST /api/fuel-plan/`.
 4. Explain that route/geocode calls are cached.
 5. Mention that the fuel-stop quality improves after bulk geocoding the station dataset.
+
+Supporting assets:
+- `postman/Fuel-Route-Planning.postman_collection.json`
+- `docs/loom-demo-checklist.md`
 
 ## Suggested Submission Notes
 
