@@ -14,6 +14,7 @@ from api.services.route_planner import (
     InvalidLocationError,
     NominatimGeocodingClient,
     OsrmRoutingClient,
+    RoutePlanningError,
     RoutePlannerService,
 )
 
@@ -74,8 +75,8 @@ class FuelPlanEndpointTests(SimpleTestCase):
                 "start_fuel_gallons": 50.0,
                 "estimated_gallons_needed": 19.55,
             },
-            "total_fuel_cost": None,
-            "notes": ["Fuel stop optimization is not implemented yet."],
+            "total_fuel_cost": 0.0,
+            "notes": [],
         }
 
         response = self.client.post(
@@ -122,6 +123,24 @@ class FuelPlanEndpointTests(SimpleTestCase):
         self.assertEqual(
             response.json(),
             {"detail": "Routing service did not return a route."},
+        )
+
+    @patch("api.views.RoutePlannerService.plan_route")
+    def test_fuel_plan_returns_bad_request_for_unreachable_trip(self, plan_route):
+        plan_route.side_effect = RoutePlanningError(
+            "Trip cannot be completed with the available station data."
+        )
+
+        response = self.client.post(
+            reverse("api:fuel-plan"),
+            {"start": "Austin, TX", "finish": "Dallas, TX"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Trip cannot be completed with the available station data."},
         )
 
 
@@ -332,6 +351,136 @@ class RoutingServiceTests(SimpleTestCase):
         self.assertEqual(result["duration_minutes"], 182.0)
         self.assertEqual(result["geometry"]["type"], "LineString")
 
+
+class FuelPlanOptimizationTests(TestCase):
+    def setUp(self):
+        self.station_one = FuelStation.objects.create(
+            opis_truckstop_id=101,
+            truckstop_name="Budget Fuel 1",
+            address="Highway 1",
+            city="Testville",
+            state="TX",
+            rack_id=1,
+            retail_price="3.000",
+            latitude="0.000000",
+            longitude="1.447000",
+        )
+        self.station_two = FuelStation.objects.create(
+            opis_truckstop_id=102,
+            truckstop_name="Budget Fuel 2",
+            address="Highway 2",
+            city="Testville",
+            state="TX",
+            rack_id=2,
+            retail_price="2.500",
+            latitude="0.000000",
+            longitude="7.960000",
+        )
+        self.station_three = FuelStation.objects.create(
+            opis_truckstop_id=103,
+            truckstop_name="Budget Fuel 3",
+            address="Highway 3",
+            city="Testville",
+            state="TX",
+            rack_id=3,
+            retail_price="3.500",
+            latitude="0.000000",
+            longitude="14.473000",
+        )
+
+    @patch.object(OsrmRoutingClient, "get_route")
+    @patch.object(NominatimGeocodingClient, "geocode")
+    def test_route_planner_service_computes_cost_optimized_stops(
+        self,
+        geocode,
+        get_route,
+    ):
+        geocode.side_effect = [
+            {
+                "query": "Start",
+                "display_name": "Start",
+                "latitude": 0.0,
+                "longitude": 0.0,
+            },
+            {
+                "query": "Finish",
+                "display_name": "Finish",
+                "latitude": 0.0,
+                "longitude": 16.643,
+            },
+        ]
+        get_route.return_value = {
+            "distance_miles": 1150.0,
+            "duration_minutes": 1000.0,
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [
+                    [0.0, 0.0],
+                    [16.643, 0.0],
+                ],
+            },
+        }
+
+        result = RoutePlannerService().plan_route(
+            start="Start",
+            finish="Finish",
+            start_fuel_gallons=20,
+        )
+
+        self.assertEqual(result["total_fuel_cost"], 265.0)
+        self.assertEqual(len(result["stops"]), 3)
+        self.assertEqual(result["stops"][0]["name"], "Budget Fuel 1")
+        self.assertEqual(result["stops"][0]["gallons_to_buy"], 35.0)
+        self.assertEqual(result["stops"][0]["cost"], 105.0)
+        self.assertEqual(result["stops"][1]["name"], "Budget Fuel 2")
+        self.assertEqual(result["stops"][1]["gallons_to_buy"], 50.0)
+        self.assertEqual(result["stops"][1]["cost"], 125.0)
+        self.assertEqual(result["stops"][2]["name"], "Budget Fuel 3")
+        self.assertEqual(result["stops"][2]["gallons_to_buy"], 10.0)
+        self.assertEqual(result["stops"][2]["cost"], 35.0)
+        self.assertEqual(result["notes"], [])
+
+    @patch.object(OsrmRoutingClient, "get_route")
+    @patch.object(NominatimGeocodingClient, "geocode")
+    def test_route_planner_service_raises_for_unreachable_trip_without_station_data(
+        self,
+        geocode,
+        get_route,
+    ):
+        FuelStation.objects.all().delete()
+        geocode.side_effect = [
+            {
+                "query": "Start",
+                "display_name": "Start",
+                "latitude": 0.0,
+                "longitude": 0.0,
+            },
+            {
+                "query": "Finish",
+                "display_name": "Finish",
+                "latitude": 0.0,
+                "longitude": 16.643,
+            },
+        ]
+        get_route.return_value = {
+            "distance_miles": 1150.0,
+            "duration_minutes": 1000.0,
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [
+                    [0.0, 0.0],
+                    [16.643, 0.0],
+                ],
+            },
+        }
+
+        with self.assertRaises(RoutePlanningError):
+            RoutePlannerService().plan_route(
+                start="Start",
+                finish="Finish",
+                start_fuel_gallons=20,
+            )
+
     @patch.object(OsrmRoutingClient, "get_route")
     @patch.object(NominatimGeocodingClient, "geocode")
     def test_route_planner_service_returns_route_response(
@@ -372,3 +521,6 @@ class RoutingServiceTests(SimpleTestCase):
         self.assertEqual(result["duration_minutes"], 182.0)
         self.assertEqual(result["fuel_requirements"]["estimated_gallons_needed"], 19.54)
         self.assertEqual(result["route_geojson"]["geometry"]["type"], "LineString")
+        self.assertEqual(result["total_fuel_cost"], 0.0)
+        self.assertEqual(result["stops"], [])
+        self.assertEqual(result["total_fuel_cost"], 0.0)

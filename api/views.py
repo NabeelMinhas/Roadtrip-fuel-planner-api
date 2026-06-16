@@ -7,6 +7,7 @@ from api.serializers import FuelPlanRequestSerializer
 from api.services.route_planner import (
     ExternalRoutingServiceError,
     InvalidLocationError,
+    RoutePlanningError,
     RoutePlannerService,
 )
 
@@ -35,6 +36,11 @@ class FuelPlanView(APIView):
             return Response(
                 {"detail": str(exc)},
                 status=status.HTTP_502_BAD_GATEWAY,
+            )
+        except RoutePlanningError as exc:
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         return Response(result, status=status.HTTP_200_OK)
