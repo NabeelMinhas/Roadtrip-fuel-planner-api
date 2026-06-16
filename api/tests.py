@@ -16,8 +16,8 @@ from api.models import FuelStation
 from api.management.commands.geocode_fuel_stations import Command as GeocodeCommand
 from api.services.route_planner import (
     ExternalRoutingServiceError,
+    GeoapifyGeocodingClient,
     InvalidLocationError,
-    NominatimGeocodingClient,
     OsrmRoutingClient,
     RoutePlanningError,
     RoutePlannerService,
@@ -447,41 +447,47 @@ class RoutingServiceTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
 
+    @patch("api.services.route_planner.settings.GEOAPIFY_API_KEY", "test-key")
     def test_geocoding_client_returns_us_location(self):
         response = Mock()
-        response.json.return_value = [
-            {
-                "display_name": "Austin, Travis County, Texas, United States",
-                "lat": "30.2711286",
-                "lon": "-97.7436995",
-                "address": {"country_code": "us"},
-            }
-        ]
+        response.json.return_value = {
+            "results": [
+                {
+                    "formatted": "Austin, Travis County, Texas, United States",
+                    "lat": "30.2711286",
+                    "lon": "-97.7436995",
+                    "country_code": "us",
+                }
+            ]
+        }
         response.raise_for_status.return_value = None
         session = Mock()
         session.get.return_value = response
 
-        result = NominatimGeocodingClient(session=session).geocode("Austin, TX")
+        result = GeoapifyGeocodingClient(session=session).geocode("Austin, TX")
 
         self.assertEqual(result["query"], "Austin, TX")
         self.assertEqual(result["display_name"], "Austin, Travis County, Texas, United States")
         self.assertEqual(result["latitude"], 30.2711286)
         self.assertEqual(result["longitude"], -97.7436995)
 
+    @patch("api.services.route_planner.settings.GEOAPIFY_API_KEY", "test-key")
     def test_geocoding_client_uses_cache_for_repeated_location(self):
         response = Mock()
-        response.json.return_value = [
-            {
-                "display_name": "Austin, Travis County, Texas, United States",
-                "lat": "30.2711286",
-                "lon": "-97.7436995",
-                "address": {"country_code": "us"},
-            }
-        ]
+        response.json.return_value = {
+            "results": [
+                {
+                    "formatted": "Austin, Travis County, Texas, United States",
+                    "lat": "30.2711286",
+                    "lon": "-97.7436995",
+                    "country_code": "us",
+                }
+            ]
+        }
         response.raise_for_status.return_value = None
         session = Mock()
         session.get.return_value = response
-        client = NominatimGeocodingClient(session=session)
+        client = GeoapifyGeocodingClient(session=session)
 
         first = client.geocode("Austin, TX")
         second = client.geocode("  austin,   tx ")
@@ -490,6 +496,7 @@ class RoutingServiceTests(SimpleTestCase):
         session.get.assert_called_once()
 
     @patch("api.services.route_planner.sleep")
+    @patch("api.services.route_planner.settings.GEOAPIFY_API_KEY", "test-key")
     def test_geocoding_client_retries_rate_limited_requests(
         self,
         mocked_sleep,
@@ -500,18 +507,20 @@ class RoutingServiceTests(SimpleTestCase):
         )
         success_response = Mock()
         success_response.raise_for_status.return_value = None
-        success_response.json.return_value = [
-            {
-                "display_name": "Austin, Travis County, Texas, United States",
-                "lat": "30.2711286",
-                "lon": "-97.7436995",
-                "address": {"country_code": "us"},
-            }
-        ]
+        success_response.json.return_value = {
+            "results": [
+                {
+                    "formatted": "Austin, Travis County, Texas, United States",
+                    "lat": "30.2711286",
+                    "lon": "-97.7436995",
+                    "country_code": "us",
+                }
+            ]
+        }
         session = Mock()
         session.get.side_effect = [rate_limited_response, success_response]
 
-        result = NominatimGeocodingClient(session=session).geocode("Austin, TX")
+        result = GeoapifyGeocodingClient(session=session).geocode("Austin, TX")
 
         self.assertEqual(result["query"], "Austin, TX")
         self.assertEqual(session.get.call_count, 2)
@@ -645,7 +654,7 @@ class FuelPlanOptimizationTests(TestCase):
         )
 
     @patch.object(OsrmRoutingClient, "get_route")
-    @patch.object(NominatimGeocodingClient, "geocode")
+    @patch.object(GeoapifyGeocodingClient, "geocode")
     def test_route_planner_service_computes_cost_optimized_stops(
         self,
         geocode,
@@ -697,7 +706,7 @@ class FuelPlanOptimizationTests(TestCase):
         self.assertEqual(result["notes"], [])
 
     @patch.object(OsrmRoutingClient, "get_route")
-    @patch.object(NominatimGeocodingClient, "geocode")
+    @patch.object(GeoapifyGeocodingClient, "geocode")
     def test_route_planner_service_raises_for_unreachable_trip_without_station_data(
         self,
         geocode,
@@ -738,7 +747,7 @@ class FuelPlanOptimizationTests(TestCase):
             )
 
     @patch.object(OsrmRoutingClient, "get_route")
-    @patch.object(NominatimGeocodingClient, "geocode")
+    @patch.object(GeoapifyGeocodingClient, "geocode")
     def test_route_planner_service_returns_route_response(
         self,
         geocode,

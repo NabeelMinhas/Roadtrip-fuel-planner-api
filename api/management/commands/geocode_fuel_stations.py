@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from api.models import FuelStation
-from api.services.route_planner import NominatimGeocodingClient
+from api.services.route_planner import GeoapifyGeocodingClient
 
 US_STATE_CODES = {
     "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
@@ -21,7 +21,7 @@ US_STATE_CODES = {
 
 class Command(BaseCommand):
     help = "Geocode imported fuel stations and persist their coordinates."
-    geocoding_client_class = NominatimGeocodingClient
+    geocoding_client_class = GeoapifyGeocodingClient
 
     def add_arguments(self, parser):
         parser.add_argument(

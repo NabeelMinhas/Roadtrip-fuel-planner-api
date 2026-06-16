@@ -141,6 +141,11 @@ NOMINATIM_SEARCH_URL = os.getenv(
     "NOMINATIM_SEARCH_URL",
     "https://nominatim.openstreetmap.org/search",
 )
+GEOAPIFY_GEOCODE_URL = os.getenv(
+    "GEOAPIFY_GEOCODE_URL",
+    "https://api.geoapify.com/v1/geocode/search",
+)
+GEOAPIFY_API_KEY = os.getenv("GEOAPIFY_API_KEY", "")
 OSRM_ROUTE_BASE_URL = os.getenv(
     "OSRM_ROUTE_BASE_URL",
     "https://router.project-osrm.org/route/v1/driving",

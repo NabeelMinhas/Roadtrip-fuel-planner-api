@@ -9,7 +9,7 @@ Django REST API for planning a US road trip route, choosing cost-oriented fuel s
 - Django REST Framework 3.17.1
 - SQLite
 - OSRM public routing API
-- Nominatim public geocoding API
+- Geoapify geocoding API
 
 ## What It Does
 
@@ -215,7 +215,8 @@ Example response shape:
 - `DJANGO_DEBUG`: `true` or `false`
 - `DJANGO_ALLOWED_HOSTS`: comma-separated host list
 - `DJANGO_CACHE_LOCATION`: file-based cache directory
-- `NOMINATIM_SEARCH_URL`: geocoding endpoint
+- `GEOAPIFY_GEOCODE_URL`: Geoapify geocoding endpoint
+- `GEOAPIFY_API_KEY`: Geoapify API key
 - `OSRM_ROUTE_BASE_URL`: routing endpoint
 - `ROUTING_HTTP_TIMEOUT`: upstream request timeout in seconds
 - `ROUTING_USER_AGENT`: user agent for external HTTP requests

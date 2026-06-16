@@ -30,7 +30,7 @@ class ExternalRoutingServiceError(RoutePlanningError):
     pass
 
 
-class NominatimGeocodingClient:
+class GeoapifyGeocodingClient:
     def __init__(self, session=None):
         self.session = session or requests.Session()
 
@@ -40,15 +40,18 @@ class NominatimGeocodingClient:
         if cached_result is not None:
             return cached_result
 
+        if not settings.GEOAPIFY_API_KEY:
+            raise ExternalRoutingServiceError("Geoapify API key is not configured.")
+
         try:
             response = self._request_with_retries(
-                settings.NOMINATIM_SEARCH_URL,
+                settings.GEOAPIFY_GEOCODE_URL,
                 params={
-                    "q": location,
-                    "format": "jsonv2",
+                    "text": location,
+                    "format": "json",
                     "limit": 1,
-                    "countrycodes": "us",
-                    "addressdetails": 1,
+                    "filter": "countrycode:us",
+                    "apiKey": settings.GEOAPIFY_API_KEY,
                 },
             )
             payload = response.json()
@@ -57,14 +60,14 @@ class NominatimGeocodingClient:
                 "Geocoding service request failed."
             ) from exc
 
-        if not payload:
+        results = payload.get("results", [])
+        if not results:
             raise InvalidLocationError(
                 f'Could not geocode location within the USA: "{location}".'
             )
 
-        result = payload[0]
-        address = result.get("address", {})
-        country_code = address.get("country_code", "").lower()
+        result = results[0]
+        country_code = result.get("country_code", "").lower()
         if country_code and country_code != "us":
             raise InvalidLocationError(
                 f'Location must be within the USA: "{location}".'
@@ -72,7 +75,7 @@ class NominatimGeocodingClient:
 
         result = {
             "query": location,
-            "display_name": result["display_name"],
+            "display_name": result.get("formatted") or result.get("address_line1") or location,
             "latitude": float(result["lat"]),
             "longitude": float(result["lon"]),
         }
@@ -109,7 +112,6 @@ class NominatimGeocodingClient:
                     raise
                 sleep(settings.ROUTING_RETRY_BACKOFF_SECONDS * attempt)
         raise last_exception
-
 
 class OsrmRoutingClient:
     def __init__(self, session=None):
@@ -191,7 +193,7 @@ class OsrmRoutingClient:
 
 
 class RoutePlannerService:
-    geocoding_client_class = NominatimGeocodingClient
+    geocoding_client_class = GeoapifyGeocodingClient
     routing_client_class = OsrmRoutingClient
 
     def plan_route(self, *, start, finish, start_fuel_gallons):
