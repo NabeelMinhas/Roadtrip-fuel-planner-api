@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
+from django.core.cache import cache
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -20,6 +21,9 @@ from api.services.route_planner import (
 
 
 class HealthCheckTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
     def test_health_check_returns_ok(self):
         response = self.client.get(reverse("api:health-check"))
 
@@ -29,6 +33,7 @@ class HealthCheckTests(SimpleTestCase):
 
 class FuelPlanEndpointTests(SimpleTestCase):
     def setUp(self):
+        cache.clear()
         self.client = APIClient()
 
     def test_fuel_plan_rejects_missing_fields(self):
@@ -145,6 +150,9 @@ class FuelPlanEndpointTests(SimpleTestCase):
 
 
 class FuelPriceImportCommandTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
     def test_import_command_creates_unique_station_records(self):
         call_command("import_fuel_prices")
 
@@ -190,6 +198,7 @@ class FuelPriceImportCommandTests(TestCase):
 
 class FuelStationGeocodingCommandTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.station_one = FuelStation.objects.create(
             opis_truckstop_id=7,
             truckstop_name="WOODSHED OF BIG CABIN",
@@ -302,6 +311,9 @@ class FuelStationGeocodingCommandTests(TestCase):
 
 
 class RoutingServiceTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
     def test_geocoding_client_returns_us_location(self):
         response = Mock()
         response.json.return_value = [
@@ -322,6 +334,27 @@ class RoutingServiceTests(SimpleTestCase):
         self.assertEqual(result["display_name"], "Austin, Travis County, Texas, United States")
         self.assertEqual(result["latitude"], 30.2711286)
         self.assertEqual(result["longitude"], -97.7436995)
+
+    def test_geocoding_client_uses_cache_for_repeated_location(self):
+        response = Mock()
+        response.json.return_value = [
+            {
+                "display_name": "Austin, Travis County, Texas, United States",
+                "lat": "30.2711286",
+                "lon": "-97.7436995",
+                "address": {"country_code": "us"},
+            }
+        ]
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        client = NominatimGeocodingClient(session=session)
+
+        first = client.geocode("Austin, TX")
+        second = client.geocode("  austin,   tx ")
+
+        self.assertEqual(first, second)
+        session.get.assert_called_once()
 
     def test_routing_client_returns_distance_and_geometry(self):
         response = Mock()
@@ -351,9 +384,38 @@ class RoutingServiceTests(SimpleTestCase):
         self.assertEqual(result["duration_minutes"], 182.0)
         self.assertEqual(result["geometry"]["type"], "LineString")
 
+    def test_routing_client_uses_cache_for_repeated_coordinates(self):
+        response = Mock()
+        response.json.return_value = {
+            "code": "Ok",
+            "routes": [
+                {
+                    "distance": 314465.0,
+                    "duration": 10920.0,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[-97.74, 30.27], [-96.80, 32.78]],
+                    },
+                }
+            ],
+        }
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        client = OsrmRoutingClient(session=session)
+        start = {"latitude": 30.27, "longitude": -97.74}
+        finish = {"latitude": 32.78, "longitude": -96.80}
+
+        first = client.get_route(start=start, finish=finish)
+        second = client.get_route(start=start, finish=finish)
+
+        self.assertEqual(first, second)
+        session.get.assert_called_once()
+
 
 class FuelPlanOptimizationTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.station_one = FuelStation.objects.create(
             opis_truckstop_id=101,
             truckstop_name="Budget Fuel 1",

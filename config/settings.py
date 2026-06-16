@@ -119,6 +119,13 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "fuel-calculations-cache",
+    }
+}
+
 NOMINATIM_SEARCH_URL = os.getenv(
     "NOMINATIM_SEARCH_URL",
     "https://nominatim.openstreetmap.org/search",
@@ -132,3 +139,5 @@ ROUTING_USER_AGENT = os.getenv(
     "ROUTING_USER_AGENT",
     "fuel-calculations-assessment/1.0",
 )
+GEOCODING_CACHE_TIMEOUT = int(os.getenv("GEOCODING_CACHE_TIMEOUT", str(60 * 60 * 24)))
+ROUTE_CACHE_TIMEOUT = int(os.getenv("ROUTE_CACHE_TIMEOUT", str(60 * 30)))

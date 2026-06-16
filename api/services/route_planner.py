@@ -1,7 +1,9 @@
+import hashlib
 import math
 from decimal import Decimal, ROUND_HALF_UP
 
 import requests
+from django.core.cache import cache
 from django.conf import settings
 
 from api.models import FuelStation
@@ -32,6 +34,11 @@ class NominatimGeocodingClient:
         self.session = session or requests.Session()
 
     def geocode(self, location):
+        cache_key = self._cache_key(location)
+        cached_result = cache.get(cache_key)
+        if cached_result is not None:
+            return cached_result
+
         try:
             response = self.session.get(
                 settings.NOMINATIM_SEARCH_URL,
@@ -65,12 +72,20 @@ class NominatimGeocodingClient:
                 f'Location must be within the USA: "{location}".'
             )
 
-        return {
+        result = {
             "query": location,
             "display_name": result["display_name"],
             "latitude": float(result["lat"]),
             "longitude": float(result["lon"]),
         }
+        cache.set(cache_key, result, settings.GEOCODING_CACHE_TIMEOUT)
+        return result
+
+    @staticmethod
+    def _cache_key(location):
+        normalized = " ".join(location.strip().lower().split())
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        return f"geocode:{digest}"
 
 
 class OsrmRoutingClient:
@@ -78,6 +93,11 @@ class OsrmRoutingClient:
         self.session = session or requests.Session()
 
     def get_route(self, *, start, finish):
+        cache_key = self._cache_key(start=start, finish=finish)
+        cached_result = cache.get(cache_key)
+        if cached_result is not None:
+            return cached_result
+
         coordinates = (
             f'{start["longitude"]},{start["latitude"]};'
             f'{finish["longitude"]},{finish["latitude"]}'
@@ -103,11 +123,26 @@ class OsrmRoutingClient:
             raise ExternalRoutingServiceError("Routing service did not return a route.")
 
         route = payload["routes"][0]
-        return {
+        result = {
             "distance_miles": round(route["distance"] * MILES_PER_METER, 2),
             "duration_minutes": round(route["duration"] / 60, 2),
             "geometry": route["geometry"],
         }
+        cache.set(cache_key, result, settings.ROUTE_CACHE_TIMEOUT)
+        return result
+
+    @staticmethod
+    def _cache_key(*, start, finish):
+        normalized = ":".join(
+            [
+                str(round(float(start["latitude"]), 6)),
+                str(round(float(start["longitude"]), 6)),
+                str(round(float(finish["latitude"]), 6)),
+                str(round(float(finish["longitude"]), 6)),
+            ]
+        )
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        return f"route:{digest}"
 
 
 class RoutePlannerService:
