@@ -12,10 +12,12 @@ class FuelStationAdmin(admin.ModelAdmin):
         "retail_price",
         "latitude",
         "longitude",
+        "geocode_attempts",
+        "geocode_failed_at",
         "opis_truckstop_id",
         "rack_id",
     )
-    list_filter = ("state",)
+    list_filter = ("state", "geocode_failed_at")
     search_fields = ("truckstop_name", "city", "state", "address")
 
 # Register your models here.

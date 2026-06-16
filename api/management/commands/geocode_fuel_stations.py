@@ -45,6 +45,17 @@ class Command(BaseCommand):
             action="store_true",
             help="Include non-US station rows from the CSV dataset.",
         )
+        parser.add_argument(
+            "--retry-failed",
+            action="store_true",
+            help="Retry stations that previously failed geocoding.",
+        )
+        parser.add_argument(
+            "--max-attempts",
+            type=int,
+            default=3,
+            help="Maximum geocoding attempts allowed per station before skipping.",
+        )
 
     def handle(self, *args, **options):
         geocoder = self.geocoding_client_class()
@@ -52,6 +63,8 @@ class Command(BaseCommand):
         limit = options["limit"]
         force = options["force"]
         include_non_us = options["include_non_us"]
+        retry_failed = options["retry_failed"]
+        max_attempts = options["max_attempts"]
 
         queryset = FuelStation.objects.all().order_by("state", "city", "truckstop_name")
         if not include_non_us:
@@ -60,6 +73,10 @@ class Command(BaseCommand):
             queryset = queryset.filter(
                 Q(latitude__isnull=True) | Q(longitude__isnull=True)
             )
+            if not retry_failed:
+                queryset = queryset.filter(geocode_failed_at__isnull=True)
+            if max_attempts >= 0:
+                queryset = queryset.filter(geocode_attempts__lt=max_attempts)
 
         stations = list(queryset)
         geocode_targets = self._collect_geocode_targets(stations)
@@ -76,6 +93,11 @@ class Command(BaseCommand):
                 result = self._geocode_target(geocoder, target["queries"])
             except Exception as exc:
                 skipped_query_count += 1
+                FuelStation.objects.filter(id__in=target["station_ids"]).update(
+                    geocode_attempts=target["max_attempts"] + 1,
+                    geocode_failed_at=timezone.now(),
+                    geocode_error=str(exc)[:255],
+                )
                 self.stderr.write(
                     f"Skipping geocode for '{target['queries'][0]}': {exc}"
                 )
@@ -90,6 +112,9 @@ class Command(BaseCommand):
                 latitude=latitude,
                 longitude=longitude,
                 geocoded_at=now,
+                geocode_attempts=target["max_attempts"] + 1,
+                geocode_failed_at=None,
+                geocode_error="",
             )
             queried_address_count += 1
 
@@ -113,6 +138,7 @@ class Command(BaseCommand):
                 key,
                 {
                     "station_ids": [],
+                    "max_attempts": 0,
                     "queries": [
                         f"{station.address}, {station.city}, {station.state}, USA",
                         f"{station.truckstop_name}, {station.city}, {station.state}, USA",
@@ -120,6 +146,7 @@ class Command(BaseCommand):
                 },
             )
             target["station_ids"].append(station.id)
+            target["max_attempts"] = max(target["max_attempts"], station.geocode_attempts)
         return list(seen_queries.values())
 
     @staticmethod

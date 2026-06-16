@@ -6,6 +6,7 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -308,6 +309,81 @@ class FuelStationGeocodingCommandTests(TestCase):
         self.station_one.refresh_from_db()
         self.assertEqual(str(self.station_one.latitude), "36.536470")
         self.assertEqual(geocoding_client.geocode.call_count, 2)
+
+    @patch("api.management.commands.geocode_fuel_stations.Command.geocoding_client_class")
+    def test_geocode_command_records_failure_metadata(
+        self,
+        geocoding_client_class,
+    ):
+        geocoding_client = Mock()
+        geocoding_client.geocode.side_effect = InvalidLocationError("lookup failed")
+        geocoding_client_class.return_value = geocoding_client
+
+        call_command("geocode_fuel_stations", delay_seconds=0)
+
+        self.station_one.refresh_from_db()
+        self.station_two.refresh_from_db()
+        self.assertEqual(self.station_one.geocode_attempts, 1)
+        self.assertIsNotNone(self.station_one.geocode_failed_at)
+        self.assertEqual(self.station_one.geocode_error, "lookup failed")
+        self.assertEqual(self.station_two.geocode_attempts, 1)
+
+    @patch("api.management.commands.geocode_fuel_stations.Command.geocoding_client_class")
+    def test_geocode_command_skips_failed_rows_without_retry_flag(
+        self,
+        geocoding_client_class,
+    ):
+        self.station_one.geocode_attempts = 1
+        self.station_one.geocode_failed_at = timezone.now()
+        self.station_one.geocode_error = "failed before"
+        self.station_one.save(
+            update_fields=["geocode_attempts", "geocode_failed_at", "geocode_error"]
+        )
+        self.station_two.geocode_attempts = 1
+        self.station_two.geocode_failed_at = timezone.now()
+        self.station_two.geocode_error = "failed before"
+        self.station_two.save(
+            update_fields=["geocode_attempts", "geocode_failed_at", "geocode_error"]
+        )
+
+        geocoding_client = Mock()
+        geocoding_client_class.return_value = geocoding_client
+
+        call_command("geocode_fuel_stations", delay_seconds=0)
+
+        geocoding_client.geocode.assert_not_called()
+
+    @patch("api.management.commands.geocode_fuel_stations.Command.geocoding_client_class")
+    def test_geocode_command_retries_failed_rows_with_retry_flag(
+        self,
+        geocoding_client_class,
+    ):
+        self.station_one.geocode_attempts = 1
+        self.station_one.geocode_failed_at = timezone.now()
+        self.station_one.geocode_error = "failed before"
+        self.station_one.save(
+            update_fields=["geocode_attempts", "geocode_failed_at", "geocode_error"]
+        )
+        self.station_two.geocode_attempts = 1
+        self.station_two.geocode_failed_at = timezone.now()
+        self.station_two.geocode_error = "failed before"
+        self.station_two.save(
+            update_fields=["geocode_attempts", "geocode_failed_at", "geocode_error"]
+        )
+
+        geocoding_client = Mock()
+        geocoding_client.geocode.return_value = {
+            "latitude": 36.53647,
+            "longitude": -95.22131,
+        }
+        geocoding_client_class.return_value = geocoding_client
+
+        call_command("geocode_fuel_stations", delay_seconds=0, retry_failed=True)
+
+        self.station_one.refresh_from_db()
+        self.assertEqual(self.station_one.geocode_attempts, 2)
+        self.assertIsNone(self.station_one.geocode_failed_at)
+        self.assertEqual(self.station_one.geocode_error, "")
 
 
 class RoutingServiceTests(SimpleTestCase):

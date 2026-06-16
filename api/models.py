@@ -22,6 +22,9 @@ class FuelStation(models.Model):
         blank=True,
     )
     geocoded_at = models.DateTimeField(null=True, blank=True)
+    geocode_attempts = models.PositiveIntegerField(default=0)
+    geocode_failed_at = models.DateTimeField(null=True, blank=True)
+    geocode_error = models.CharField(max_length=255, blank=True)
 
     class Meta:
         ordering = ["state", "city", "truckstop_name"]
