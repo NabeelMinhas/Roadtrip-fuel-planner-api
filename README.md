@@ -46,6 +46,12 @@ For a strong demo, run the import and bulk geocode steps before recording Loom/P
 .venv/bin/python manage.py migrate
 ```
 
+Optional environment setup:
+
+```bash
+cp .env.example .env
+```
+
 ## Load Data
 
 Import the provided CSV into the local database:
@@ -199,6 +205,19 @@ Example response shape:
 - Route responses are cached by normalized coordinate pair
 - The planner computes stop selection from the local database after the route call
 - Repeated requests should avoid unnecessary calls to public routing services
+
+## Environment Variables
+
+- `DJANGO_SECRET_KEY`: Django secret key
+- `DJANGO_DEBUG`: `true` or `false`
+- `DJANGO_ALLOWED_HOSTS`: comma-separated host list
+- `DJANGO_CACHE_LOCATION`: local cache namespace
+- `NOMINATIM_SEARCH_URL`: geocoding endpoint
+- `OSRM_ROUTE_BASE_URL`: routing endpoint
+- `ROUTING_HTTP_TIMEOUT`: upstream request timeout in seconds
+- `ROUTING_USER_AGENT`: user agent for external HTTP requests
+- `GEOCODING_CACHE_TIMEOUT`: geocode cache TTL in seconds
+- `ROUTE_CACHE_TIMEOUT`: route cache TTL in seconds
 
 ## Tests
 
