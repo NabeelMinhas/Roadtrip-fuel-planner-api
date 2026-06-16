@@ -3,6 +3,7 @@ from io import StringIO
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+import requests
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
@@ -488,6 +489,34 @@ class RoutingServiceTests(SimpleTestCase):
         self.assertEqual(first, second)
         session.get.assert_called_once()
 
+    @patch("api.services.route_planner.sleep")
+    def test_geocoding_client_retries_rate_limited_requests(
+        self,
+        mocked_sleep,
+    ):
+        rate_limited_response = Mock()
+        rate_limited_response.raise_for_status.side_effect = requests.HTTPError(
+            response=Mock(status_code=429)
+        )
+        success_response = Mock()
+        success_response.raise_for_status.return_value = None
+        success_response.json.return_value = [
+            {
+                "display_name": "Austin, Travis County, Texas, United States",
+                "lat": "30.2711286",
+                "lon": "-97.7436995",
+                "address": {"country_code": "us"},
+            }
+        ]
+        session = Mock()
+        session.get.side_effect = [rate_limited_response, success_response]
+
+        result = NominatimGeocodingClient(session=session).geocode("Austin, TX")
+
+        self.assertEqual(result["query"], "Austin, TX")
+        self.assertEqual(session.get.call_count, 2)
+        mocked_sleep.assert_called_once()
+
     def test_routing_client_returns_distance_and_geometry(self):
         response = Mock()
         response.json.return_value = {
@@ -543,6 +572,39 @@ class RoutingServiceTests(SimpleTestCase):
 
         self.assertEqual(first, second)
         session.get.assert_called_once()
+
+    @patch("api.services.route_planner.sleep")
+    def test_routing_client_retries_rate_limited_requests(self, mocked_sleep):
+        rate_limited_response = Mock()
+        rate_limited_response.raise_for_status.side_effect = requests.HTTPError(
+            response=Mock(status_code=429)
+        )
+        success_response = Mock()
+        success_response.raise_for_status.return_value = None
+        success_response.json.return_value = {
+            "code": "Ok",
+            "routes": [
+                {
+                    "distance": 314465.0,
+                    "duration": 10920.0,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[-97.74, 30.27], [-96.80, 32.78]],
+                    },
+                }
+            ],
+        }
+        session = Mock()
+        session.get.side_effect = [rate_limited_response, success_response]
+
+        result = OsrmRoutingClient(session=session).get_route(
+            start={"latitude": 30.27, "longitude": -97.74},
+            finish={"latitude": 32.78, "longitude": -96.80},
+        )
+
+        self.assertEqual(result["distance_miles"], 195.4)
+        self.assertEqual(session.get.call_count, 2)
+        mocked_sleep.assert_called_once()
 
 
 class FuelPlanOptimizationTests(TestCase):

@@ -214,13 +214,15 @@ Example response shape:
 - `DJANGO_SECRET_KEY`: Django secret key
 - `DJANGO_DEBUG`: `true` or `false`
 - `DJANGO_ALLOWED_HOSTS`: comma-separated host list
-- `DJANGO_CACHE_LOCATION`: local cache namespace
+- `DJANGO_CACHE_LOCATION`: file-based cache directory
 - `NOMINATIM_SEARCH_URL`: geocoding endpoint
 - `OSRM_ROUTE_BASE_URL`: routing endpoint
 - `ROUTING_HTTP_TIMEOUT`: upstream request timeout in seconds
 - `ROUTING_USER_AGENT`: user agent for external HTTP requests
 - `GEOCODING_CACHE_TIMEOUT`: geocode cache TTL in seconds
 - `ROUTE_CACHE_TIMEOUT`: route cache TTL in seconds
+- `ROUTING_MAX_RETRIES`: max retry attempts for upstream requests
+- `ROUTING_RETRY_BACKOFF_SECONDS`: retry backoff multiplier for upstream requests
 
 ## Tests
 

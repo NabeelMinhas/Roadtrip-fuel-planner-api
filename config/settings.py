@@ -129,8 +129,11 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 CACHES = {
     "default": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": os.getenv("DJANGO_CACHE_LOCATION", "fuel-calculations-cache"),
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": os.getenv(
+            "DJANGO_CACHE_LOCATION",
+            str(BASE_DIR / ".django_cache"),
+        ),
     }
 }
 
@@ -149,3 +152,7 @@ ROUTING_USER_AGENT = os.getenv(
 )
 GEOCODING_CACHE_TIMEOUT = int(os.getenv("GEOCODING_CACHE_TIMEOUT", str(60 * 60 * 24)))
 ROUTE_CACHE_TIMEOUT = int(os.getenv("ROUTE_CACHE_TIMEOUT", str(60 * 30)))
+ROUTING_MAX_RETRIES = int(os.getenv("ROUTING_MAX_RETRIES", "3"))
+ROUTING_RETRY_BACKOFF_SECONDS = float(
+    os.getenv("ROUTING_RETRY_BACKOFF_SECONDS", "1.5")
+)

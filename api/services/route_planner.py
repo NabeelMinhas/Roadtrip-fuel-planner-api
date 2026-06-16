@@ -1,5 +1,6 @@
 import hashlib
 import math
+from time import sleep
 from decimal import Decimal, ROUND_HALF_UP
 
 import requests
@@ -40,7 +41,7 @@ class NominatimGeocodingClient:
             return cached_result
 
         try:
-            response = self.session.get(
+            response = self._request_with_retries(
                 settings.NOMINATIM_SEARCH_URL,
                 params={
                     "q": location,
@@ -49,10 +50,7 @@ class NominatimGeocodingClient:
                     "countrycodes": "us",
                     "addressdetails": 1,
                 },
-                headers={"User-Agent": settings.ROUTING_USER_AGENT},
-                timeout=settings.ROUTING_HTTP_TIMEOUT,
             )
-            response.raise_for_status()
             payload = response.json()
         except requests.RequestException as exc:
             raise ExternalRoutingServiceError(
@@ -87,6 +85,31 @@ class NominatimGeocodingClient:
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         return f"geocode:{digest}"
 
+    def _request_with_retries(self, url, *, params):
+        last_exception = None
+        for attempt in range(1, settings.ROUTING_MAX_RETRIES + 1):
+            try:
+                response = self.session.get(
+                    url,
+                    params=params,
+                    headers={"User-Agent": settings.ROUTING_USER_AGENT},
+                    timeout=settings.ROUTING_HTTP_TIMEOUT,
+                )
+                response.raise_for_status()
+                return response
+            except requests.HTTPError as exc:
+                last_exception = exc
+                status_code = exc.response.status_code if exc.response else None
+                if status_code != 429 or attempt == settings.ROUTING_MAX_RETRIES:
+                    raise
+                sleep(settings.ROUTING_RETRY_BACKOFF_SECONDS * attempt)
+            except requests.RequestException as exc:
+                last_exception = exc
+                if attempt == settings.ROUTING_MAX_RETRIES:
+                    raise
+                sleep(settings.ROUTING_RETRY_BACKOFF_SECONDS * attempt)
+        raise last_exception
+
 
 class OsrmRoutingClient:
     def __init__(self, session=None):
@@ -103,7 +126,7 @@ class OsrmRoutingClient:
             f'{finish["longitude"]},{finish["latitude"]}'
         )
         try:
-            response = self.session.get(
+            response = self._request_with_retries(
                 f"{settings.OSRM_ROUTE_BASE_URL}/{coordinates}",
                 params={
                     "alternatives": "false",
@@ -111,10 +134,7 @@ class OsrmRoutingClient:
                     "overview": "full",
                     "geometries": "geojson",
                 },
-                headers={"User-Agent": settings.ROUTING_USER_AGENT},
-                timeout=settings.ROUTING_HTTP_TIMEOUT,
             )
-            response.raise_for_status()
             payload = response.json()
         except requests.RequestException as exc:
             raise ExternalRoutingServiceError("Routing service request failed.") from exc
@@ -143,6 +163,31 @@ class OsrmRoutingClient:
         )
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         return f"route:{digest}"
+
+    def _request_with_retries(self, url, *, params):
+        last_exception = None
+        for attempt in range(1, settings.ROUTING_MAX_RETRIES + 1):
+            try:
+                response = self.session.get(
+                    url,
+                    params=params,
+                    headers={"User-Agent": settings.ROUTING_USER_AGENT},
+                    timeout=settings.ROUTING_HTTP_TIMEOUT,
+                )
+                response.raise_for_status()
+                return response
+            except requests.HTTPError as exc:
+                last_exception = exc
+                status_code = exc.response.status_code if exc.response else None
+                if status_code != 429 or attempt == settings.ROUTING_MAX_RETRIES:
+                    raise
+                sleep(settings.ROUTING_RETRY_BACKOFF_SECONDS * attempt)
+            except requests.RequestException as exc:
+                last_exception = exc
+                if attempt == settings.ROUTING_MAX_RETRIES:
+                    raise
+                sleep(settings.ROUTING_RETRY_BACKOFF_SECONDS * attempt)
+        raise last_exception
 
 
 class RoutePlannerService:
