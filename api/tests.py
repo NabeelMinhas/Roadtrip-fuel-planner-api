@@ -1,4 +1,5 @@
 from pathlib import Path
+from io import StringIO
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
@@ -384,6 +385,21 @@ class FuelStationGeocodingCommandTests(TestCase):
         self.assertEqual(self.station_one.geocode_attempts, 2)
         self.assertIsNone(self.station_one.geocode_failed_at)
         self.assertEqual(self.station_one.geocode_error, "")
+
+    def test_geocode_status_command_reports_progress(self):
+        self.station_one.latitude = "36.536470"
+        self.station_one.longitude = "-95.221310"
+        self.station_one.save(update_fields=["latitude", "longitude"])
+        self.station_two.geocode_failed_at = timezone.now()
+        self.station_two.geocode_error = "failed before"
+        self.station_two.save(update_fields=["geocode_failed_at", "geocode_error"])
+
+        output = StringIO()
+        call_command("geocode_fuel_stations_status", stdout=output)
+        status_output = output.getvalue()
+        self.assertIn("Total: 2", status_output)
+        self.assertIn("Geocoded: 1", status_output)
+        self.assertIn("Failed: 1", status_output)
 
 
 class RoutingServiceTests(SimpleTestCase):
