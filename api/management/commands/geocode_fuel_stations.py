@@ -1,4 +1,5 @@
 from decimal import Decimal
+import re
 from time import sleep
 
 from django.core.management.base import BaseCommand
@@ -134,19 +135,26 @@ class Command(BaseCommand):
         seen_queries = {}
         for station in stations:
             key = (station.address, station.city, station.state)
+            normalized_name = Command._normalize_truckstop_name(station.truckstop_name)
             target = seen_queries.setdefault(
                 key,
                 {
                     "station_ids": [],
                     "max_attempts": 0,
-                    "queries": [
-                        f"{station.address}, {station.city}, {station.state}, USA",
-                        f"{station.truckstop_name}, {station.city}, {station.state}, USA",
-                    ],
+                    "queries": [],
                 },
             )
             target["station_ids"].append(station.id)
             target["max_attempts"] = max(target["max_attempts"], station.geocode_attempts)
+            target["queries"] = Command._unique_queries(
+                [
+                    f"{station.address}, {station.city}, {station.state}, USA",
+                    f"{station.truckstop_name}, {station.city}, {station.state}, USA",
+                    f"{station.truckstop_name}, {station.address}, {station.city}, {station.state}, USA",
+                    f"{normalized_name}, {station.city}, {station.state}, USA",
+                    f"{normalized_name} fuel, {station.city}, {station.state}, USA",
+                ]
+            )
         return list(seen_queries.values())
 
     @staticmethod
@@ -158,3 +166,22 @@ class Command(BaseCommand):
             except Exception as exc:
                 last_error = exc
         raise last_error
+
+    @staticmethod
+    def _unique_queries(queries):
+        seen = set()
+        result = []
+        for query in queries:
+            normalized = " ".join(query.split())
+            if normalized not in seen:
+                seen.add(normalized)
+                result.append(normalized)
+        return result
+
+    @staticmethod
+    def _normalize_truckstop_name(name):
+        normalized = re.sub(r"#\S+", "", name)
+        normalized = re.sub(r"\bdba\b.*", "", normalized, flags=re.IGNORECASE)
+        normalized = re.sub(r"[^A-Za-z0-9&' ]+", " ", normalized)
+        normalized = " ".join(normalized.split())
+        return normalized or name

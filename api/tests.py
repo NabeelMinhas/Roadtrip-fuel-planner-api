@@ -12,6 +12,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from api.models import FuelStation
+from api.management.commands.geocode_fuel_stations import Command as GeocodeCommand
 from api.services.route_planner import (
     ExternalRoutingServiceError,
     InvalidLocationError,
@@ -426,6 +427,19 @@ class FuelStationGeocodingCommandTests(TestCase):
         )
         mocked_call_command.assert_any_call("geocode_fuel_stations_status")
         mocked_sleep.assert_called_once_with(0.5)
+
+    def test_collect_geocode_targets_includes_normalized_name_fallbacks(self):
+        targets = GeocodeCommand._collect_geocode_targets([self.station_one])
+
+        self.assertEqual(len(targets), 1)
+        queries = targets[0]["queries"]
+        self.assertIn("I-44, EXIT 283 & US-69, Big Cabin, OK, USA", queries)
+        self.assertIn("WOODSHED OF BIG CABIN, Big Cabin, OK, USA", queries)
+
+    def test_normalize_truckstop_name_removes_store_suffixes(self):
+        normalized = GeocodeCommand._normalize_truckstop_name("CIRCLE K #2709337")
+
+        self.assertEqual(normalized, "CIRCLE K")
 
 
 class RoutingServiceTests(SimpleTestCase):
