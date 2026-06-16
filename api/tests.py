@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
@@ -8,6 +9,13 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from api.models import FuelStation
+from api.services.route_planner import (
+    ExternalRoutingServiceError,
+    InvalidLocationError,
+    NominatimGeocodingClient,
+    OsrmRoutingClient,
+    RoutePlannerService,
+)
 
 
 class HealthCheckTests(SimpleTestCase):
@@ -47,17 +55,73 @@ class FuelPlanEndpointTests(SimpleTestCase):
             {"non_field_errors": ["Start and finish locations must be different."]},
         )
 
-    def test_fuel_plan_returns_not_implemented_for_valid_request(self):
+    @patch("api.views.RoutePlannerService.plan_route")
+    def test_fuel_plan_returns_route_payload(self, plan_route):
+        plan_route.return_value = {
+            "start": {"query": "Austin, TX", "latitude": 30.0, "longitude": -97.0},
+            "finish": {"query": "Dallas, TX", "latitude": 32.0, "longitude": -96.0},
+            "distance_miles": 195.5,
+            "duration_minutes": 182.25,
+            "route_geojson": {
+                "type": "Feature",
+                "properties": {"distance_miles": 195.5, "duration_minutes": 182.25},
+                "geometry": {"type": "LineString", "coordinates": []},
+            },
+            "stops": [],
+            "fuel_requirements": {
+                "mpg": 10.0,
+                "max_range_miles": 500,
+                "start_fuel_gallons": 50.0,
+                "estimated_gallons_needed": 19.55,
+            },
+            "total_fuel_cost": None,
+            "notes": ["Fuel stop optimization is not implemented yet."],
+        }
+
         response = self.client.post(
             reverse("api:fuel-plan"),
             {"start": "Austin, TX", "finish": "Dallas, TX"},
             format="json",
         )
 
-        self.assertEqual(response.status_code, status.HTTP_501_NOT_IMPLEMENTED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json()["distance_miles"], 195.5)
+        self.assertEqual(response.json()["stops"], [])
+
+    @patch("api.views.RoutePlannerService.plan_route")
+    def test_fuel_plan_returns_bad_request_for_invalid_location(self, plan_route):
+        plan_route.side_effect = InvalidLocationError(
+            'Could not geocode location within the USA: "Atlantis".'
+        )
+
+        response = self.client.post(
+            reverse("api:fuel-plan"),
+            {"start": "Atlantis", "finish": "Dallas, TX"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(
             response.json(),
-            {"detail": "Route planning service is not implemented yet."},
+            {'detail': 'Could not geocode location within the USA: "Atlantis".'},
+        )
+
+    @patch("api.views.RoutePlannerService.plan_route")
+    def test_fuel_plan_returns_bad_gateway_for_routing_failure(self, plan_route):
+        plan_route.side_effect = ExternalRoutingServiceError(
+            "Routing service did not return a route."
+        )
+
+        response = self.client.post(
+            reverse("api:fuel-plan"),
+            {"start": "Austin, TX", "finish": "Dallas, TX"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Routing service did not return a route."},
         )
 
 
@@ -103,3 +167,95 @@ class FuelPriceImportCommandTests(TestCase):
     def _rewrite_csv(path, content):
         path.write_text(content, encoding="utf-8")
         return path
+
+
+class RoutingServiceTests(SimpleTestCase):
+    def test_geocoding_client_returns_us_location(self):
+        response = Mock()
+        response.json.return_value = [
+            {
+                "display_name": "Austin, Travis County, Texas, United States",
+                "lat": "30.2711286",
+                "lon": "-97.7436995",
+                "address": {"country_code": "us"},
+            }
+        ]
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+
+        result = NominatimGeocodingClient(session=session).geocode("Austin, TX")
+
+        self.assertEqual(result["query"], "Austin, TX")
+        self.assertEqual(result["display_name"], "Austin, Travis County, Texas, United States")
+        self.assertEqual(result["latitude"], 30.2711286)
+        self.assertEqual(result["longitude"], -97.7436995)
+
+    def test_routing_client_returns_distance_and_geometry(self):
+        response = Mock()
+        response.json.return_value = {
+            "code": "Ok",
+            "routes": [
+                {
+                    "distance": 314465.0,
+                    "duration": 10920.0,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[-97.74, 30.27], [-96.80, 32.78]],
+                    },
+                }
+            ],
+        }
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+
+        result = OsrmRoutingClient(session=session).get_route(
+            start={"latitude": 30.27, "longitude": -97.74},
+            finish={"latitude": 32.78, "longitude": -96.80},
+        )
+
+        self.assertEqual(result["distance_miles"], 195.4)
+        self.assertEqual(result["duration_minutes"], 182.0)
+        self.assertEqual(result["geometry"]["type"], "LineString")
+
+    @patch.object(OsrmRoutingClient, "get_route")
+    @patch.object(NominatimGeocodingClient, "geocode")
+    def test_route_planner_service_returns_route_response(
+        self,
+        geocode,
+        get_route,
+    ):
+        geocode.side_effect = [
+            {
+                "query": "Austin, TX",
+                "display_name": "Austin, Texas, United States",
+                "latitude": 30.27,
+                "longitude": -97.74,
+            },
+            {
+                "query": "Dallas, TX",
+                "display_name": "Dallas, Texas, United States",
+                "latitude": 32.78,
+                "longitude": -96.80,
+            },
+        ]
+        get_route.return_value = {
+            "distance_miles": 195.4,
+            "duration_minutes": 182.0,
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [[-97.74, 30.27], [-96.80, 32.78]],
+            },
+        }
+
+        result = RoutePlannerService().plan_route(
+            start="Austin, TX",
+            finish="Dallas, TX",
+            start_fuel_gallons=50,
+        )
+
+        self.assertEqual(result["distance_miles"], 195.4)
+        self.assertEqual(result["duration_minutes"], 182.0)
+        self.assertEqual(result["fuel_requirements"]["estimated_gallons_needed"], 19.54)
+        self.assertEqual(result["route_geojson"]["geometry"]["type"], "LineString")

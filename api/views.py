@@ -4,7 +4,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from api.serializers import FuelPlanRequestSerializer
-from api.services.route_planner import RoutePlannerService
+from api.services.route_planner import (
+    ExternalRoutingServiceError,
+    InvalidLocationError,
+    RoutePlannerService,
+)
 
 
 def health_check(request):
@@ -22,10 +26,15 @@ class FuelPlanView(APIView):
         planner = self.route_planner_service_class()
         try:
             result = planner.plan_route(**serializer.validated_data)
-        except NotImplementedError as exc:
+        except InvalidLocationError as exc:
             return Response(
                 {"detail": str(exc)},
-                status=status.HTTP_501_NOT_IMPLEMENTED,
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ExternalRoutingServiceError as exc:
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
         return Response(result, status=status.HTTP_200_OK)

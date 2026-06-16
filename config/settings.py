@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -117,3 +118,17 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+
+NOMINATIM_SEARCH_URL = os.getenv(
+    "NOMINATIM_SEARCH_URL",
+    "https://nominatim.openstreetmap.org/search",
+)
+OSRM_ROUTE_BASE_URL = os.getenv(
+    "OSRM_ROUTE_BASE_URL",
+    "https://router.project-osrm.org/route/v1/driving",
+)
+ROUTING_HTTP_TIMEOUT = float(os.getenv("ROUTING_HTTP_TIMEOUT", "10"))
+ROUTING_USER_AGENT = os.getenv(
+    "ROUTING_USER_AGENT",
+    "fuel-calculations-assessment/1.0",
+)
