@@ -1,7 +1,31 @@
 from django.http import JsonResponse
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from api.serializers import FuelPlanRequestSerializer
+from api.services.route_planner import RoutePlannerService
 
 
 def health_check(request):
     return JsonResponse({"status": "ok"})
 
-# Create your views here.
+
+class FuelPlanView(APIView):
+    serializer_class = FuelPlanRequestSerializer
+    route_planner_service_class = RoutePlannerService
+
+    def post(self, request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        planner = self.route_planner_service_class()
+        try:
+            result = planner.plan_route(**serializer.validated_data)
+        except NotImplementedError as exc:
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_501_NOT_IMPLEMENTED,
+            )
+
+        return Response(result, status=status.HTTP_200_OK)
