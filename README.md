@@ -2,6 +2,10 @@
 
 Django REST API for planning a US road trip route, choosing cost-oriented fuel stops, and estimating total fuel spend from the provided fuel-price CSV.
 
+## Loom Demo
+
+- Loom walkthrough: https://www.loom.com/share/9cdc14b6d4ef4ba2b707b4c1770c744b
+
 ## Stack
 
 - Python 3.12
@@ -231,25 +235,3 @@ Example response shape:
 .venv/bin/python manage.py test
 .venv/bin/python manage.py check
 ```
-
-## Suggested Loom Flow
-
-Keep the video under 5 minutes:
-
-1. Show `requirements.txt`, `api/services/route_planner.py`, and the two management commands.
-2. Show that the database is loaded with station rows.
-3. Run a Postman request to `POST /api/fuel-plan/`.
-4. Explain that route/geocode calls are cached.
-5. Mention that the fuel-stop quality improves after bulk geocoding the station dataset.
-
-Supporting assets:
-- `postman/Fuel-Route-Planning.postman_collection.json`
-- `docs/loom-demo-checklist.md`
-
-## Suggested Submission Notes
-
-- Built on latest stable Django `6.0.6`
-- Uses one route API call per uncached request
-- Uses local station data for stop selection after route retrieval
-- Caches upstream geocoding and routing responses
-- Includes automated tests for import, geocoding, routing, caching, and fuel optimization
